@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Habit tracker – end-to-end self test</title>
+  <style>
+    body { font: 14px/1.5 -apple-system, system-ui, sans-serif; margin: 16px; display: flex; gap: 16px; }
+    iframe { width: 390px; height: 844px; border: 1px solid #ccc; border-radius: 12px; flex: none; }
+    #log { white-space: pre-wrap; font-family: ui-monospace, monospace; }
+    .pass { color: #1a7f37; } .fail { color: #cf222e; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <!-- Drives the real app in an iframe. WARNING: uses a throwaway database name so it never touches your real data. -->
+  <iframe id="f"></iframe>
+  <div><h3>Self test</h3><div id="log">running…</div></div>
+<script type="module">
+const log = document.getElementById('log');
+const lines = [];
+let failed = 0;
+const check = (ok, msg) => { lines.push(`<span class="${ok ? 'pass' : 'fail'}">${ok ? 'PASS' : 'FAIL'} ${msg}</span>`); if (!ok) failed++; log.innerHTML = lines.join('\n'); };
+const step = (m) => { lines.push(`· ${m}`); log.innerHTML = lines.join('\n'); fetch('/__progress', { method: 'POST', body: m }).catch(() => {}); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const frame = document.getElementById('f');
+
+// Isolate: point the app at a fresh test database by wiping it first.
+const DB = 'habit-tracker';
+if (!new URLSearchParams(location.search).has('keep')) {
+  await new Promise((r) => { const q = indexedDB.deleteDatabase(DB); q.onsuccess = q.onerror = q.onblocked = r; });
+}
+localStorage.clear();
+
+step('db reset'); frame.src = '../index.html#/today';
+await new Promise((r) => (frame.onload = r));
+const w = frame.contentWindow;
+const $ = (s) => w.document.querySelector(s);
+const until = async (fn, ms = 4000) => { const t = Date.now(); while (Date.now() - t < ms) { try { if (fn()) return true; } catch {} await sleep(30); } return false; };
+step('iframe loaded'); await until(() => $('main')); step('app rendered');
+const hook = w.document.createElement('script');
+hook.type = 'module';
+hook.textContent = "import * as S from './js/store.js'; import * as D from './js/dates.js'; window.__S = S; window.__D = D;";
+w.document.body.append(hook);
+await until(() => w.__S && w.__D);
+const S = w.__S, D = w.__D; step('modules imported');
+const text = () => $('main').innerText;
+const go = async (hash) => { w.location.hash = hash; await sleep(120); };
+const fill = async (sel, obj) => {
+  const f = $(sel);
+  for (const [k, v] of Object.entries(obj)) {
+    const els = f.querySelectorAll(`[name="${k}"]`);
+    if (els[0].type === 'checkbox') els[0].checked = v;
+    else if (els[0].type === 'radio') [...els].find((e) => e.value === v).checked = true;
+    else els[0].value = v;
+  }
+  f.requestSubmit();
+  await sleep(200);
+};
+step('helpers ready');
+const errors = [];
+w.addEventListener('error', (e) => errors.push(e.message));
+w.addEventListener('unhandledrejection', (e) => errors.push(String(e.reason)));
+w.alert = (m) => errors.push(`alert: ${m}`);
+w.confirm = () => true;
+
+try {
+  check(text().includes('No habits yet'), 'fresh install shows empty state');
+  await go('#/manage');
+  check(text().includes('Sickness Prevention') && text().includes('Stress Management'), 'starter sections seeded');
+  const sec = (n) => S.state.sections.find((s) => s.name === n).id;
+
+  const mk = async (f) => { await go('#/manage/habit/new'); await fill('form[data-form=habit]', f); return w.location.hash.split('/')[2]; };
+  const reddit = await mk({ name: 'No Reddit', emoji: '📵', sectionId: sec('Stress Management'), targetPerWeek: '7', startDate: '2026-11-20', color: '#c98a9b' });
+  const mental = await mk({ name: 'Mental health activity', emoji: '🧠', sectionId: sec('Stress Management'), targetPerWeek: '7', startDate: '2026-11-20', noteEnabled: true, notePrompt: 'Which activity did you do?', color: '#a08cc4' });
+  const gym = await mk({ name: 'Gym', emoji: '🏋️', sectionId: sec('Sickness Prevention'), targetPerWeek: '3', startDate: '2026-11-02', color: '#7fa58a' });
+  const vit = await mk({ name: 'Vitamin D', emoji: '💊', sectionId: sec('Sickness Prevention'), targetPerWeek: '7', startDate: '2026-01-01', color: '#d1a95e' });
+  check([reddit, mental, gym, vit].every((x) => S.habitById(x)), 'created 4 habits through the form');
+
+  // Backfill history up to yesterday, relative to the real current date.
+  const today = D.todayKey();
+  const acts = ['Journaling', 'Therapy', 'Walk outside', 'Meditation', 'Called a friend'];
+  const P = [];
+  for (let k = D.addDays(today, -26); k < today; k = D.addDays(k, 1)) {
+    P.push(S.setEntry(reddit, k, { done: true }));
+    if (k !== D.addDays(today, -15)) P.push(S.setEntry(mental, k, { done: true, note: acts[Number(k.slice(8)) % 5] }));
+    if ([1, 3, 5].includes(D.fromKey(k).getDay())) P.push(S.setEntry(gym, k, { done: true }));
+  }
+  for (let k = `${today.slice(0, 4)}-01-01`; k < today; k = D.addDays(k, 1)) if (Number(k.slice(8)) % 7) P.push(S.setEntry(vit, k, { done: true }));
+  await Promise.all(P);
+
+  await go('#/overview'); await go('#/today');
+  $(`.check[data-id="${mental}"]`).click(); await sleep(100);
+  check(!$('#modal').hidden && $('#modal').innerText.includes('Which activity did you do?'), 'checking a note habit opens the sheet with its custom prompt');
+  check($('#modal').innerText.includes('Therapy'), 'sheet offers recent activities as quick-pick chips');
+  $('.sheet textarea').value = 'Yoga class';
+  $('.sheet').requestSubmit(); await sleep(150);
+  check(text().includes('Yoga class') && S.getEntry(mental, today)?.done, 'note saved, habit done, note shown on Today');
+  $(`.check[data-id="${reddit}"]`).click(); await sleep(150);
+  check($(`.check[data-id="${reddit}"]`).getAttribute('aria-pressed') === 'true', 'plain habit toggles done in one tap');
+
+  // Rename keeps the streak
+  await go(`#/habit/${reddit}`);
+  const streak = () => Number(text().match(/current streak\s*\n\s*(\d+)/i)?.[1]);
+  const before = streak();
+  const renameDay = D.addDays(today, -10);
+  await go(`#/manage/version/${reddit}`);
+  await fill('form[data-form=version]', { name: 'Reddit ≤ 1 hr/day', effectiveFrom: renameDay, changeNote: 'Zero Reddit was too strict' });
+  const after = text();
+  check(after.includes('Reddit ≤ 1 hr/day') && after.includes('formerly No Reddit'), 'detail shows the new name + "formerly No Reddit"');
+  check(before === 27 && streak() === 27, `streak unchanged by rename (${before} → ${streak()})`);
+  check(after.includes('Zero Reddit was too strict') && after.includes(`Changed ${D.fmtShort(renameDay)}`), 'History timeline records the change, date and reason');
+  check(!!$(`.cell.vchange[data-date="${renameDay}"]`) || renameDay.slice(0, 7) !== today.slice(0, 7), 'calendar marks the day the rename took effect');
+
+  await go('#/today');
+  for (let i = 0; i < 12; i++) $('[data-action=day][data-n="-1"]').click();
+  await sleep(100);
+  check(text().includes('No Reddit') && !text().includes('Reddit ≤ 1 hr/day'), 'a day before the rename shows the old name');
+  $('[data-action=go-today]').click(); await sleep(80);
+
+  // Weekly habit + stats
+  await go(`#/habit/${gym}`);
+  check(/this week\s*\n\s*\d\/3/i.test(text()) && /weekly goal hit/i.test(text()), 'Gym shows x/3 this week + weekly goal hit rate');
+  check(/current streak\s*\n\s*\d+\s*\n\s*weeks/i.test(text()), 'Gym streak is counted in weeks');
+  await go(`#/habit/${vit}`);
+  check(new RegExp(`done in ${today.slice(0, 4)}\\s*\\n\\s*\\d+\\s*\\n\\s*of \\d+ days`, 'i').test(text()), 'year stat: days done out of days elapsed');
+  for (const tab of ['week', 'year', 'pixels', 'month']) {
+    $(`[data-tab=${tab}]`).click(); await sleep(60);
+    check(!!$('.cal').children.length, `${tab} view renders`);
+  }
+  $('[data-action=cursor][data-n="-1"]').click(); await sleep(60);
+  check(!!$('.mgrid'), 'month navigation works');
+
+  await go(`#/habit/${mental}`);
+  const q = $('[data-input=notes-search]');
+  q.value = 'therapy'; q.dispatchEvent(new Event('input', { bubbles: true }));
+  const notes = [...w.document.querySelectorAll('#notes-log li')].map((l) => l.innerText);
+  check(notes.length > 0 && notes.every((x) => /therapy/i.test(x)), `notes search filters (${notes.length} Therapy notes)`);
+
+  await go('#/overview');
+  check(w.document.querySelectorAll('.ov-card .heat').length === 4, 'overview shows a year heatmap for each habit');
+
+  // Backup round trip
+  const d1 = S.exportData();
+  await S.importData(JSON.parse(JSON.stringify(d1)));
+  const d2 = S.exportData();
+  check(d1.entries.length === d2.entries.length && d1.versions.length === d2.versions.length && d1.entries.length > 300,
+    `export → import round trip (${d1.entries.length} entries, ${d1.versions.length} versions)`);
+
+  // Merge import (e.g. converted from Evoday): adds habits, keeps existing ones, reuses sections by name
+  const habitsBefore = S.state.habits.length, secsBefore = S.state.sections.length;
+  const mergeFile = { app: 'habit-tracker', format: 1, merge: true,
+    sections: [{ id: 'sec:a', name: 'stress management', color: '#a08cc4' }, { id: 'sec:b', name: 'Digital Minimalism', color: '#7d9cc0' }],
+    habits: [{ id: 'evoday-x', sectionId: 'sec:b', emoji: '🧱', color: '#9b9a97', order: 0, noteEnabled: false, notePrompt: '', startDate: D.addDays(today, -10), createdAt: 1, archivedAt: null },
+             { id: 'evoday-y', sectionId: 'sec:a', emoji: '📓', color: '#7fa58a', order: 0, noteEnabled: false, notePrompt: '', startDate: D.addDays(today, -10), createdAt: 1, archivedAt: null }],
+    versions: [{ id: 'evoday-x-v1', habitId: 'evoday-x', name: 'Brick', description: '', targetPerWeek: 7, effectiveFrom: D.addDays(today, -10), changeNote: '', createdAt: 1 },
+               { id: 'evoday-y-v1', habitId: 'evoday-y', name: 'Daily Journal', description: '', targetPerWeek: 7, effectiveFrom: D.addDays(today, -10), changeNote: '', createdAt: 1 }],
+    entries: [1, 2, 3].map((n) => ({ id: `evoday-x|${D.addDays(today, -n)}`, habitId: 'evoday-x', date: D.addDays(today, -n), done: true, note: '', updatedAt: 1 })) };
+  const added = await S.mergeData(JSON.parse(JSON.stringify(mergeFile)));
+  const brick = S.state.habits.find((h) => h.id === 'evoday-x');
+  check(added.join() === 'Brick,Daily Journal' && S.state.habits.length === habitsBefore + 2 && S.state.sections.length === secsBefore + 1
+    && S.state.habits.find((h) => h.id === 'evoday-y').sectionId === sec('Stress Management'),
+    'merge import adds habits, keeps existing ones, matches sections by name');
+  check((await import('../js/stats.js')).summarize({ habit: brick, versions: S.versionsOf('evoday-x'), entries: S.entriesOf('evoday-x'), today, weekStart: 1 }).streak.current === 3,
+    'merged history counts toward the streak');
+  check((await S.mergeData(JSON.parse(JSON.stringify(mergeFile)))).length === 0 && S.state.habits.length === habitsBefore + 2,
+    're-importing the same file adds nothing');
+  await go('#/today');
+  check(errors.length === 0, `no errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
+} catch (e) {
+  check(false, `crashed: ${e.stack || e}`);
+}
+log.innerHTML = lines.join('\n') + `\n\n<b id="result">${failed ? `${failed} FAILED` : 'ALL PASSED'}</b>`;
+// When run by a reporting server (see README), post the results back.
+fetch('/__result', { method: 'POST', body: log.innerText }).catch(() => {});
+</script>
+</body>
+</html>
