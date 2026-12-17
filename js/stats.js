@@ -98,6 +98,26 @@ export function countInYear(done, year) {
   return n;
 }
 
+/** Stats for one calendar year: days done, days elapsed (from habit start, up to today), longest streak inside the year. */
+export function yearStats({ habit, versions, entries, year, today, weekStart: ws = 1 }) {
+  const jan1 = `${year}-01-01`, dec31 = `${year}-12-31`;
+  const end = today < dec31 ? today : dec31;
+  const start = habitStart(habit, versions, entries);
+  const from = start > jan1 ? start : jan1;
+  const done = doneSet(entries.filter((e) => e.date >= jan1 && e.date <= end));
+  const elapsed = end < from ? 0 : diffDays(from, end) + 1;
+  const target = versionAt(versions, end)?.targetPerWeek ?? 7;
+  let longest, unit;
+  if (target === 7) ({ longest, unit } = dailyStreaks(done, end));
+  else {
+    unit = 'weeks'; longest = 0; let run = 0;
+    if (end >= from) {
+      for (const w of weeklyHistory(done, versions, from, end, ws)) { run = w.met ? run + 1 : 0; longest = Math.max(longest, run); }
+    }
+  }
+  return { done: done.size, elapsed, longest, unit };
+}
+
 export function summarize({ habit, versions, entries, today, weekStart: ws = 1 }) {
   const done = doneSet(entries.filter((e) => e.date <= today));
   const version = versionAt(versions, today);

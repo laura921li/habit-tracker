@@ -1,6 +1,6 @@
 // Offline support: serve the app shell from cache, refresh it in the background.
 // Bump CACHE when shipping changes so old caches are cleaned up.
-const CACHE = 'habits-v5';
+const CACHE = 'habits-v6';
 const ASSETS = [
   './', './index.html', './styles.css', './manifest.webmanifest',
   './js/app.js', './js/store.js', './js/db.js', './js/dates.js', './js/stats.js', './js/components.js', './js/ui.js',

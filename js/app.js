@@ -1,8 +1,8 @@
 import * as S from './store.js';
 import { state } from './store.js';
 import { todayKey, addDays, addMonths, fromKey, fmtDay, fmtLong, fmtShort, MONTHS, weekStart, weekdayLetters } from './dates.js';
-import { summarize } from './stats.js';
-import { monthGrid, yearGrid, pixelYear, weekStrip, heatmap } from './components.js';
+import { summarize, yearStats } from './stats.js';
+import { monthGrid, yearGrid, pixelYear, weekStrip } from './components.js';
 import { esc, targetLabel, frequencyOptions, colorPicker, pct, plural, COLORS } from './ui.js';
 
 const app = document.getElementById('app');
@@ -14,6 +14,7 @@ const ui = {
   cursor: todayKey(),        // month/year/week being viewed in detail
   habitId: null,
   ovYear: new Date().getFullYear(),
+  ovMonth: todayKey().slice(0, 8) + '01',  // month shown on the Month tab
   notesQuery: '',
   collapsed: JSON.parse(localStorage.getItem('collapsed') || '{}'),
 };
@@ -199,26 +200,56 @@ function notesLog(h) {
 
 // ==================================================================== Overview
 
-function viewOverview() {
-  const y = ui.ovYear;
-  const body = groups().filter((g) => g.habits.length).map(({ s, habits }) => `
+function sectionCards(card) {
+  return groups().filter((g) => g.habits.length).map(({ s, habits }) => `
     <h2 style="--c:${s.color}" class="ov-sec">${esc(s.name)}</h2>
-    ${habits.map((h) => {
-      const sum = summaryFor(h);
-      const done = [...S.entryMap(h.id).values()].filter((e) => e.done && e.date.startsWith(String(y))).length;
-      return `<a class="ov-card" href="#/habit/${h.id}" style="--c:${h.color}">
-        <div class="ov-head"><span>${esc(h.emoji)} ${esc(sum.version.name)}</span>
-          <span class="muted">${plural(done, 'days')} · 🔥 ${plural(sum.streak.current, sum.streak.unit)}</span></div>
-        ${heatmap(ctxFor(h), y)}
-      </a>`;
-    }).join('')}`).join('');
+    ${habits.map(card).join('')}`).join('') || '<div class="empty"><p>No habits yet.</p></div>';
+}
+
+const habitTitle = (h, v) => `<a class="ov-name" href="#/habit/${h.id}">${h.emoji ? `<span class="emoji">${esc(h.emoji)}</span>` : ''}${esc(v.name)}</a>`;
+
+function viewMonth() {
+  const c = fromKey(ui.ovMonth), y = c.getFullYear(), m = c.getMonth();
+  const prefix = ui.ovMonth.slice(0, 7), today = todayKey();
+  const isThis = prefix === today.slice(0, 7);
+  const body = sectionCards((h) => {
+    const v = S.versionOn(h.id, prefix < today.slice(0, 7) ? addDays(addMonths(ui.ovMonth, 1), -1) : today);
+    const done = [...S.entryMap(h.id).values()].filter((e) => e.done && e.date.startsWith(prefix)).length;
+    return `<div class="ov-card" style="--c:${h.color}">
+      <div class="ov-head">${habitTitle(h, v)}<span class="muted">${done} ${done === 1 ? 'day' : 'days'}</span></div>
+      ${monthGrid(ctxFor(h), y, m)}
+    </div>`;
+  });
+  return `
+    <header class="top">
+      <button class="icon" data-action="ov-month" data-n="-1" aria-label="Previous month">‹</button>
+      <div class="title"><h1>${MONTHS[m]}</h1><span class="sub">${y}</span></div>
+      <button class="icon" data-action="ov-month" data-n="1" ${isThis ? 'disabled' : ''} aria-label="Next month">›</button>
+    </header>
+    ${body}`;
+}
+
+function viewYear() {
+  const y = ui.ovYear, today = todayKey();
+  const body = sectionCards((h) => {
+    const versions = S.versionsOf(h.id);
+    const st = yearStats({ habit: h, versions, entries: S.entriesOf(h.id), year: y, today, weekStart: ws() });
+    const v = S.versionOn(h.id, String(y) < today.slice(0, 4) ? `${y}-12-31` : today);
+    return `<div class="ov-card" style="--c:${h.color}">
+      <div class="ov-head year">
+        <div>${habitTitle(h, v)}<span class="ov-year">${y}</span></div>
+        <div class="ov-stats">${st.done} of ${plural(st.elapsed, 'days')} · ${pct(st.done, st.elapsed)}%<br>${plural(st.longest, st.unit)}: longest streak</div>
+      </div>
+      ${yearGrid(ctxFor(h), y)}
+    </div>`;
+  });
   return `
     <header class="top">
       <button class="icon" data-action="ov-year" data-n="-1" aria-label="Previous year">‹</button>
       <div class="title"><h1>${y}</h1><span class="sub">All habits</span></div>
-      <button class="icon" data-action="ov-year" data-n="1" aria-label="Next year">›</button>
+      <button class="icon" data-action="ov-year" data-n="1" ${y >= Number(today.slice(0, 4)) ? 'disabled' : ''} aria-label="Next year">›</button>
     </header>
-    ${body || '<div class="empty"><p>No habits yet.</p></div>'}`;
+    ${body}`;
 }
 
 // ====================================================================== Manage
@@ -361,21 +392,25 @@ const notFound = () => '<div class="empty"><p>Not found.</p><a class="btn" href=
 
 // ====================================================================== Render
 
-const TABS = [['today', 'Today', '☑︎'], ['overview', 'Overview', '▦'], ['manage', 'Habits', '☰'], ['settings', 'Settings', '⚙︎']];
+// Month/Year tabs are labelled with the current month and year, like Evoday.
+const tabs = () => [['today', 'Today', '☑︎'], ['month', MONTHS[new Date().getMonth()], '▦'], ['year', String(new Date().getFullYear()), '▩'],
+  ['manage', 'Habits', '☰'], ['settings', 'Settings', '⚙︎']];
 
 function render() {
   const [page, a, b] = route();
   const views = {
     today: viewToday,
     habit: () => viewHabit(a),
-    overview: viewOverview,
+    month: viewMonth,
+    year: viewYear,
+    overview: viewYear,  // old link
     manage: () => (a === 'section' ? viewSectionForm(b) : a === 'habit' ? viewHabitForm(b.split('?')[0] === 'new' ? 'new' : b)
       : a === 'version' ? viewVersionForm(b) : viewManage()),
     settings: viewSettings,
   };
   const active = page === 'habit' ? 'today' : page;
   app.innerHTML = `<main>${(views[page] || viewToday)()}</main>
-    <nav class="tabbar">${TABS.map(([id, label, icon]) =>
+    <nav class="tabbar">${tabs().map(([id, label, icon]) =>
       `<a href="#/${id}" class="${active === id ? 'on' : ''}"><span>${icon}</span>${label}</a>`).join('')}</nav>`;
 }
 
@@ -447,12 +482,17 @@ const actions = {
     render();
   },
   'open-month'({ month, year }) {
+    if (['year', 'overview'].includes(route()[0])) {  // from the Year tab → that month on the Month tab
+      ui.ovMonth = `${year}-${String(Number(month) + 1).padStart(2, '0')}-01`;
+      return go('#/month');
+    }
     ui.tab = 'month';
     ui.cursor = `${year}-${String(Number(month) + 1).padStart(2, '0')}-01`;
     render();
     scrollTo({ top: 0 });
   },
   'ov-year': ({ n }) => { ui.ovYear += Number(n); render(); },
+  'ov-month': ({ n }) => { ui.ovMonth = addMonths(ui.ovMonth, Number(n)); render(); },
   async 'move-section'({ id, n }) { await S.move('sections', S.sectionsSorted(), id, Number(n)); render(); },
   async 'move-habit'({ id, section, n }) {
     await S.move('habits', S.habitsIn(section === '_other' ? null : section), id, Number(n));

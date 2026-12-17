@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { addDays, weekStart } from '../js/dates.js';
-import { dailyStreaks, weeklyStreaks, summarize, versionAt, doneSet } from '../js/stats.js';
+import { dailyStreaks, weeklyStreaks, summarize, versionAt, doneSet, yearStats } from '../js/stats.js';
 
 const days = (from, n) => Array.from({ length: n }, (_, i) => addDays(from, i));
 const entries = (habitId, keys) => keys.map((date) => ({ id: `${habitId}|${date}`, habitId, date, done: true }));
@@ -84,4 +84,23 @@ test('week start respects Sunday vs Monday', () => {
 test('doneSet ignores not-done entries that only carry a note', () => {
   const s = doneSet([{ date: '2026-12-01', done: false, note: 'sick' }, { date: '2026-12-02', done: true }]);
   assert.deepEqual([...s], ['2026-12-02']);
+});
+
+test('yearStats counts only that year, from the habit start, with the longest streak inside the year', () => {
+  const habit = { id: 'h', startDate: '2025-12-20' };
+  // Dec 20 2025 – Jan 10 2026 straight (22 days), then Mar 1–5 2026
+  const es = entries('h', [...days('2025-12-20', 22), ...days('2026-03-01', 5)]);
+  const versions = [v('Daily', 7, '2025-12-20')];
+  const y26 = yearStats({ habit, versions, entries: es, year: 2026, today: '2026-03-31' });
+  assert.deepEqual(y26, { done: 15, elapsed: 90, longest: 10, unit: 'days' }); // Jan 1–10 is the longest run inside 2026
+  const y25 = yearStats({ habit, versions, entries: es, year: 2025, today: '2026-03-31' });
+  assert.deepEqual(y25, { done: 12, elapsed: 12, longest: 12, unit: 'days' }); // started Dec 20
+});
+
+test('yearStats uses weeks for X-per-week habits', () => {
+  const habit = { id: 'h', startDate: '2026-01-05' }; // a Monday
+  const es = entries('h', ['2026-01-05', '2026-01-06', '2026-01-12', '2026-01-13', '2026-01-19']);
+  const st = yearStats({ habit, versions: [v('Gym', 2, '2026-01-05')], entries: es, year: 2026, today: '2026-02-01' });
+  assert.equal(st.unit, 'weeks');
+  assert.equal(st.longest, 2);
 });

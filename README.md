@@ -42,7 +42,7 @@ next time it's opened (it may take two launches).
 ## Files
 - `js/stats.js`: pure streak/stat logic (unit-tested in `tests/stats.test.mjs`)
 - `js/store.js`: in-memory state mirrored to IndexedDB (`js/db.js`), export/import
-- `js/app.js`: screens, routing (`#/today`, `#/habit/:id`, `#/overview`, `#/manage…`, `#/settings`), note sheet
+- `js/app.js`: screens, routing (`#/today`, `#/habit/:id`, `#/month`, `#/year`, `#/manage…`, `#/settings`), note sheet
 - `js/components.js`: month/year/pixel/week/heatmap renderers
 - `sw.js` + `manifest.webmanifest`: offline + home-screen install
 - `scripts/make_icons.py`: regenerates `icons/*.png` (stdlib only)

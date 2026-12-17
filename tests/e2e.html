@@ -135,8 +135,17 @@ try {
   const notes = [...w.document.querySelectorAll('#notes-log li')].map((l) => l.innerText);
   check(notes.length > 0 && notes.every((x) => /therapy/i.test(x)), `notes search filters (${notes.length} Therapy notes)`);
 
-  await go('#/overview');
-  check(w.document.querySelectorAll('.ov-card .heat').length === 4, 'overview shows a year heatmap for each habit');
+  await go('#/month');
+  check(w.document.querySelectorAll('.ov-card .mgrid').length === 4 && $('.top h1').innerText === D.MONTHS[new Date().getMonth()],
+    'Month tab shows this month’s calendar for each habit');
+  $('[data-action=ov-month][data-n="-1"]').click(); await sleep(60);
+  check($('.top h1').innerText === D.MONTHS[(new Date().getMonth() + 11) % 12], 'Month tab navigates to the previous month');
+  await go('#/year');
+  const yearText = text();
+  check(w.document.querySelectorAll('.ov-card .ygrid').length === 4 && /\d+ of \d+ days · \d+%/.test(yearText) && /longest streak/.test(yearText),
+    'Year tab shows a year grid + days done and longest streak for each habit');
+  check([...w.document.querySelectorAll('.tabbar a')].map((a) => a.lastChild.textContent.trim()).join('|')
+    === `Today|${D.MONTHS[new Date().getMonth()]}|${new Date().getFullYear()}|Habits|Settings`, 'tab bar is labelled Today | month | year | Habits | Settings');
 
   // Backup round trip
   const d1 = S.exportData();
