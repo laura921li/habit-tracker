@@ -58,3 +58,11 @@ python3 -I scripts/evoday_to_json.py ~/Downloads/XXXX-Evoday.evoday ~/Downloads/
 In the app: **Settings → Import…** → pick the `.json`. Files made this way are *merge* imports: they add the habits
 (with their full completion history) and keep everything already in the tracker. Importing the same file twice adds nothing.
 Evoday has no per-day notes, so only completions come across. Optional: put emoji/section/name choices in `scripts/evoday-map.json` (gitignored; format in the script header).
+
+## Hosting
+
+Live at **https://laura921li.github.io/habit-tracker/** (GitHub Pages, `gh-pages` branch).
+
+To publish changes: bump `CACHE` in `sw.js`, commit to `main`, then `npm run deploy`. That runs the unit tests and
+force-pushes only the app files (no `tests/` or `scripts/`) to `gh-pages`. It's live about a minute later, and installed
+copies switch to the new version on their second launch.
