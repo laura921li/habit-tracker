@@ -1,6 +1,6 @@
 import * as S from './store.js';
 import { state } from './store.js';
-import { todayKey, addDays, addMonths, fromKey, fmtDay, fmtLong, fmtShort, MONTHS, weekStart } from './dates.js';
+import { todayKey, addDays, addMonths, fromKey, fmtDay, fmtLong, fmtShort, MONTHS, weekStart, weekdayLetters } from './dates.js';
 import { summarize } from './stats.js';
 import { monthGrid, yearGrid, pixelYear, weekStrip, heatmap } from './components.js';
 import { esc, targetLabel, frequencyOptions, colorPicker, pct, plural, COLORS } from './ui.js';
@@ -50,7 +50,7 @@ function viewToday() {
         <span class="chev">▾</span><span class="sec-name">${esc(s.name)}</span>
         <span class="sec-count">${done}/${habits.length}</span>
       </button>
-      <div class="sec-body">${habits.map((h) => habitRow(h, d)).join('')}</div>
+      <div class="sec-body grid">${habits.map((h) => habitRow(h, d)).join('')}</div>
     </section>`;
   }).join('');
 
@@ -72,28 +72,31 @@ function viewToday() {
     ${body || `<div class="empty"><p>No habits yet.</p><a class="btn primary" href="#/manage/habit/new">Add your first habit</a></div>`}`;
 }
 
+const FLAME = '<svg class="flame" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5c.6 3.2-1.2 4.9-2.8 6.6C7.6 10.8 6 12.6 6 15.3 6 18.7 8.7 21.5 12 21.5s6-2.8 6-6.2c0-2.3-1-4-2.2-5.3-.2 1.6-.9 2.7-2 3.3.4-3.6-.6-7-1.8-10.8Z"/></svg>';
+
+/** Evoday-style card: streak, check button, name, this week's strip. */
 function habitRow(h, d) {
   const v = S.versionOn(h.id, d);
   const e = S.getEntry(h.id, d);
-  const sum = summaryFor(h);
-  let sub;
-  if (v.targetPerWeek < 7) {
-    const start = weekStart(d, ws());
-    let n = 0;
-    for (let i = 0; i < 7; i++) if (S.getEntry(h.id, addDays(start, i))?.done) n++;
-    sub = `${n}/${v.targetPerWeek} this week`;
-  } else {
-    sub = sum.streak.current ? `🔥 ${sum.streak.current} day streak` : 'Every day';
-  }
-  if (e?.note) sub += ` · <em>${esc(e.note)}</em>`;
-  return `<div class="row ${e?.done ? 'is-done' : ''}" style="--c:${h.color}">
-    <a class="row-main" href="#/habit/${h.id}">
-      <span class="emoji">${esc(h.emoji || '•')}</span>
-      <span class="row-text"><span class="row-name">${esc(v.name)}</span><span class="row-sub">${sub}</span></span>
-    </a>
-    <button class="note-btn ${e?.note ? 'on' : ''}" data-action="note" data-id="${h.id}" data-date="${d}" aria-label="Note">✎</button>
-    <button class="check" data-action="check" data-id="${h.id}" data-date="${d}"
-      aria-pressed="${!!e?.done}" aria-label="Mark ${esc(v.name)} done">${e?.done ? '✓' : ''}</button>
+  const { streak } = summaryFor(h);
+  const ws0 = weekStart(d, ws()), today = todayKey();
+  const days = weekdayLetters(ws()).map((letter, i) => {
+    const k = addDays(ws0, i);
+    const done = S.getEntry(h.id, k)?.done;
+    return `<i class="${done ? 'on' : ''} ${k === d ? 'sel' : ''} ${k > today ? 'later' : ''}">${letter}</i>`;
+  });
+  const count = days.filter((x) => x.includes('"on')).length;
+  const unit = plural(streak.current, streak.unit).split(' ')[1];
+  return `<div class="hcard ${e?.done ? 'is-done' : ''}" style="--c:${h.color}">
+    <a class="hcard-link" href="#/habit/${h.id}" aria-label="${esc(v.name)} details"></a>
+    <div class="hcard-top">
+      <div class="streak"><span class="streak-n">${streak.current}</span>${FLAME}<span class="streak-u">${unit}</span></div>
+      <button class="check" data-action="check" data-id="${h.id}" data-date="${d}"
+        aria-pressed="${!!e?.done}" aria-label="Mark ${esc(v.name)} done">✓</button>
+    </div>
+    <div class="hcard-name">${h.emoji ? `<span class="emoji">${esc(h.emoji)}</span>` : ''}${esc(v.name)}</div>
+    ${e?.note || h.noteEnabled ? `<button class="hcard-note ${e?.note ? 'on' : ''}" data-action="note" data-id="${h.id}" data-date="${d}" aria-label="Note for ${esc(v.name)}">${e?.note ? esc(e.note) : '+ add note'}</button>` : ''}
+    <div class="hcard-week"><span class="wk">${days.join('')}</span><span class="wk-n">${count}/${v.targetPerWeek}</span></div>
   </div>`;
 }
 
